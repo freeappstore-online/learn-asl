@@ -5,7 +5,7 @@ import type { HandLandmarker } from '@mediapipe/tasks-vision';
 import type { LetterModel } from './features';
 
 const MEDIAPIPE_WASM = '/vendor/mediapipe';
-const HAND_MODEL = '/mediapipe/hand_landmarker.task';
+const HAND_MODEL = '/mediapipe/hand_landmarker.bin';
 const OPENCV_SCRIPT = '/vendor/opencv/opencv.js';
 
 /** The subset of OpenCV.js the frame pre-processor uses. */

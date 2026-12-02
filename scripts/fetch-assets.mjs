@@ -1,7 +1,7 @@
 // Downloads the committed source assets. Run once (needs network): `pnpm fetch:assets`.
 //  1. sid220/asl-now-fingerspelling (MIT) -> data/asl-landmarks.json
 //  2. Wikimedia Commons "Sign language X.svg" (public domain) -> web/public/signs/X.svg
-//  3. MediaPipe hand_landmarker.task (Apache-2.0) -> web/public/mediapipe/hand_landmarker.task
+//  3. MediaPipe hand_landmarker.task (Apache-2.0) -> web/public/mediapipe/hand_landmarker.bin (FreeAppStore deploy allows .bin, not .task)
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -110,7 +110,7 @@ async function fetchSigns() {
 async function fetchModel() {
   const url = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
   const buf = Buffer.from(await (await get(url)).arrayBuffer());
-  const file = join(root, 'web', 'public', 'mediapipe', 'hand_landmarker.task');
+  const file = join(root, 'web', 'public', 'mediapipe', 'hand_landmarker.bin');
   await mkdir(dirname(file), { recursive: true });
   await writeFile(file, buf);
   console.log(`model: ${(buf.length / 1e6).toFixed(1)} MB -> ${file}`);
