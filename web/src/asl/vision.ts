@@ -6,6 +6,8 @@ import type { LetterModel } from './features';
 
 const MEDIAPIPE_WASM = '/vendor/mediapipe';
 const HAND_MODEL = '/mediapipe/hand_landmarker.bin';
+const HAND_MODEL_CDN =
+  'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
 const OPENCV_SCRIPT = '/vendor/opencv/opencv.js';
 
 /** The subset of OpenCV.js the frame pre-processor uses. */
@@ -28,13 +30,27 @@ let handLandmarker: Promise<HandLandmarker> | null = null;
 let openCv: Promise<OpenCv> | null = null;
 let letterModel: Promise<LetterModel> | null = null;
 
+async function resolveHandModelUrl(): Promise<string> {
+  try {
+    const res = await fetch(HAND_MODEL, { method: 'HEAD' });
+    const type = res.headers.get('content-type') ?? '';
+    if (res.ok && !type.includes('text/html')) return HAND_MODEL;
+  } catch {
+    // Fall through to official MediaPipe model host.
+  }
+  return HAND_MODEL_CDN;
+}
+
 export function loadHandLandmarker(): Promise<HandLandmarker> {
   handLandmarker ??= (async () => {
-    const { FilesetResolver, HandLandmarker } = await import('@mediapipe/tasks-vision');
+    const [{ FilesetResolver, HandLandmarker }, modelAssetPath] = await Promise.all([
+      import('@mediapipe/tasks-vision'),
+      resolveHandModelUrl(),
+    ]);
     const fileset = await FilesetResolver.forVisionTasks(MEDIAPIPE_WASM);
     const create = (delegate: 'GPU' | 'CPU') =>
       HandLandmarker.createFromOptions(fileset, {
-        baseOptions: { modelAssetPath: HAND_MODEL, delegate },
+        baseOptions: { modelAssetPath, delegate },
         runningMode: 'VIDEO',
         numHands: 1,
         minHandDetectionConfidence: 0.5,
