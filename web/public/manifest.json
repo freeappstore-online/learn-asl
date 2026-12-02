@@ -1,6 +1,7 @@
 {
-  "name": "learn-asl",
-  "short_name": "learn-asl",
+  "name": "Learn ASL",
+  "short_name": "Learn ASL",
+  "description": "Practise American Sign Language fingerspelling from A to Z with your camera.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#ffffff",
@@ -9,6 +10,12 @@
   "id": "/",
   "scope": "/",
   "min_viewport_width": 320,
+  "permissions": [
+    {
+      "name": "camera",
+      "reason": "Check your ASL handshapes in real time on your device"
+    }
+  ],
   "icons": [
     {
       "src": "/pwa-192x192.png",

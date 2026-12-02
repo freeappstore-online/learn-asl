@@ -30,6 +30,8 @@
   --color-danger: var(--danger);
   --color-danger-soft: var(--danger-soft, var(--danger));
   --color-scrim: var(--scrim, rgb(0 0 0 / 45%));
+  --color-sign-bg: var(--sign-bg);
+  --font-heading: var(--font-display);
   --radius: var(--radius, 12px);
   --radius-sm: var(--radius-sm, 8px);
   --radius-lg: var(--radius-lg, var(--radius));
@@ -86,6 +88,8 @@
   --radius-lg: 1rem;
   --shadow: 0 12px 28px rgba(26, 41, 81, 0.08);
   --shadow-lg: var(--shadow);
+  /* Sign illustrations are black line art: always show them on white. */
+  --sign-bg: #ffffff;
   --font-display: "Fraunces", Georgia, serif;
   font-family: "Manrope", system-ui, sans-serif;
 }
@@ -115,6 +119,7 @@
   --mint-soft: #022c22;
   --mint-deep: #a7f3d0;
   --shadow: 0 12px 28px rgba(0, 0, 0, 0.4);
+  --sign-bg: #f5f5f5;
 }
 
 /* Shell text preferences scale rem-based typography without blocking zoom. */

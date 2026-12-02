@@ -16,6 +16,8 @@
     "build": "pnpm --filter @learn-asl/web build",
     "preview": "pnpm --filter @learn-asl/web preview",
     "typecheck": "pnpm --filter @learn-asl/web exec tsc -b",
-    "test": "pnpm --filter @learn-asl/web test"
+    "test": "pnpm --filter @learn-asl/web test",
+    "fetch:assets": "node scripts/fetch-assets.mjs",
+    "train": "node scripts/train-model.mts"
   }
 }

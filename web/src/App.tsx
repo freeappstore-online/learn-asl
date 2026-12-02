@@ -1,77 +1,101 @@
-import { type ReactNode, useEffect, useState } from "react";
-import { initApp } from "@freeappstore/sdk";
-import { type NavItem, PageHeader, Shell } from "@freeappstore/sdk/ui";
+import { initApp } from '@freeappstore/sdk';
+import { type NavItem, type SettingDefinition, Shell, Spinner } from '@freeappstore/sdk/ui';
+import { BookOpen, Home, Play } from 'lucide-react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { GuideScreen } from './components/GuideScreen';
+import { MainMenu } from './components/MainMenu';
+import { initialRunState, type RunState } from './game';
 
-// "learn-asl" is replaced by the CLI scaffold or deployment flow with this app's id.
-export const fas = initApp({ appId: "learn-asl" });
+export const fas = initApp({ appId: 'learn-asl' });
 
-// The app's screens. Shell renders them as the topbar navigation: icon + word
-// buttons with the current screen highlighted, collapsing to a menu on phones.
-// The topbar is for navigation only; the app's name shows in the bottom bar.
-// Add one entry per primary screen; `title` becomes the browser tab title.
-// Settings and About are not screens: they live behind the topbar's settings
-// button (Shell's built-in Settings page, `about` at its bottom).
+const PlayScreen = lazy(() => import('./components/PlayScreen').then((m) => ({ default: m.PlayScreen })));
+
+const HEADER_SLOT_ID = 'asl-header-actions';
+
 const NAV: NavItem[] = [
-  { label: "Home", href: "/", title: "learn-asl", icon: <Icon d="M3 10.5 12 3l9 7.5V21h-6v-6H9v6H3z" /> },
-  { label: "List", href: "/list", title: "List — learn-asl", icon: <Icon d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" /> },
-  { label: "Stats", href: "/stats", title: "Stats — learn-asl", icon: <Icon d="M4 20V10M10 20V4M16 20v-7M22 20H2" /> },
+  { label: 'Menu', href: '/', title: 'Learn ASL', icon: <Home size={20} aria-hidden="true" /> },
+  { label: 'Practice', href: '/play', title: 'Practice — Learn ASL', icon: <Play size={20} aria-hidden="true" /> },
+  { label: 'Guide', href: '/guide', title: 'How to sign — Learn ASL', icon: <BookOpen size={20} aria-hidden="true" /> },
 ];
 
-// The component for each NAV href. Unknown paths show Home.
-const SCREENS: Record<string, () => ReactNode> = { "/": Home, "/list": List, "/stats": Stats };
+const SETTINGS: SettingDefinition[] = [
+  {
+    key: 'mirror',
+    label: 'Mirror camera',
+    description: 'Flip the camera preview horizontally like a mirror.',
+    type: 'toggle',
+    default: true,
+  },
+  {
+    key: 'difficulty',
+    label: 'Confidence threshold',
+    description: 'How sure the sign checker needs to be before accepting a letter.',
+    type: 'select',
+    default: 'normal',
+    options: [
+      { value: 'easy', label: 'Easy (60%)' },
+      { value: 'normal', label: 'Normal (75%)' },
+      { value: 'strict', label: 'Strict (90%)' },
+    ],
+  },
+  {
+    key: 'overlay',
+    label: 'Show landmark overlay',
+    description: 'Draw the 21 MediaPipe hand landmarks over your hand.',
+    type: 'toggle',
+    default: true,
+  },
+];
+
+const ABOUT =
+  'Learn ASL helps you practise American Sign Language fingerspelling from A to Z on your device using OpenCV, MediaPipe, and a classifier trained on the sid220/asl-now-fingerspelling dataset (MIT). Hand illustrations: Wikimedia Commons "Sign language A–Z" (public domain). Free and private on https://freeappstore.online.';
 
 export default function App() {
   const [path, setPath] = useState(() => window.location.pathname);
+  const [run, setRun] = useState<RunState>(initialRunState);
 
-  // Keep the screen in step with the browser's back and forward buttons.
   useEffect(() => {
     const sync = () => setPath(window.location.pathname);
-    window.addEventListener("popstate", sync);
-    return () => window.removeEventListener("popstate", sync);
+    window.addEventListener('popstate', sync);
+    return () => window.removeEventListener('popstate', sync);
   }, []);
 
-  // Nav clicks switch screens without a page load. Shell scrolls to the top
-  // and moves focus to the new screen's PageHeader.
-  const navigate = (href: string) => {
-    window.history.pushState(null, "", href);
+  const navigate = useCallback((href: string) => {
+    window.history.pushState(null, '', href);
     setPath(window.location.pathname);
-  };
+  }, []);
 
-  const Screen = SCREENS[path] ?? Home;
+  const exitPlay = useCallback(() => navigate('/'), [navigate]);
 
-  // No account: the topbar's settings icon opens Settings (your preferences, theme,
-  // text size, install, About). Declare preferences with the settings prop and read
-  // them with useSetting(key). Add signIn only when a feature needs an account.
-  // The 16px bottom bar shows the app's name with "Install app" (worded per
-  // device) in a browser tab, and with the app's address once installed.
+  const wide = path === '/play' || path === '/guide';
+
   return (
-    <Shell app={fas} appName={"learn-asl"} nav={NAV} onNavigate={navigate} about={ABOUT}>
-      <div className="mx-auto w-full max-w-3xl p-4 sm:p-8">
-        <Screen />
+    <Shell
+      app={fas}
+      appName="Learn ASL"
+      nav={NAV}
+      onNavigate={navigate}
+      settings={SETTINGS}
+      headerActions={<span id={HEADER_SLOT_ID} className="flex items-center gap-1" />}
+      about={ABOUT}
+    >
+      <div className={`mx-auto w-full p-4 sm:p-6 ${wide ? 'max-w-5xl' : 'max-w-3xl'}`}>
+        {path === '/play' ? (
+          <Suspense
+            fallback={
+              <div className="flex min-h-64 items-center justify-center">
+                <Spinner size={32} />
+              </div>
+            }
+          >
+            <PlayScreen run={run} onRunChange={setRun} onExit={exitPlay} headerSlotId={HEADER_SLOT_ID} />
+          </Suspense>
+        ) : path === '/guide' ? (
+          <GuideScreen />
+        ) : (
+          <MainMenu onNavigate={navigate} />
+        )}
       </div>
     </Shell>
   );
-}
-
-const ABOUT = "learn-asl is a free app on FreeAppStore.";
-
-// A 20px stroke icon for a nav item. Decorative: the label names the screen.
-function Icon({ d }: { d: string }) {
-  return (
-    <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d={d} />
-    </svg>
-  );
-}
-
-function Home() {
-  return <PageHeader title={"Welcome to learn-asl"} description="Edit web/src/App.tsx to get started." />;
-}
-
-function List() {
-  return <PageHeader title="List" description="A sample screen. Replace it with one of your app's screens, or remove it from NAV." />;
-}
-
-function Stats() {
-  return <PageHeader title="Stats" description="A sample screen. Replace it with one of your app's screens, or remove it from NAV." />;
 }
