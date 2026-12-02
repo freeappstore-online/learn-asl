@@ -1,0 +1,21 @@
+{
+  "name": "learn-asl",
+  "private": true,
+  "packageManager": "pnpm@10.30.3",
+  "engines": {
+    "node": ">=22"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild",
+      "sharp"
+    ]
+  },
+  "scripts": {
+    "dev": "pnpm --filter @learn-asl/web dev",
+    "build": "pnpm --filter @learn-asl/web build",
+    "preview": "pnpm --filter @learn-asl/web preview",
+    "typecheck": "pnpm --filter @learn-asl/web exec tsc -b",
+    "test": "pnpm --filter @learn-asl/web test"
+  }
+}
