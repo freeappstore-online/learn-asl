@@ -39,7 +39,7 @@ const TIPS: Record<string, string> = {
 };
 
 const MOTION: Record<string, string> = {
-  J: 'Then draw a J in the air with your little finger: down and curving toward you. The checker looks at the I handshape.',
+  J: 'Then draw a J in the air with your little finger: sweep down and curve sideways.',
   Z: 'Then draw a Z in the air with your index finger. The checker looks at the pointing handshape.',
 };
 

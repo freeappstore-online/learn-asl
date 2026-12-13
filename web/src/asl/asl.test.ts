@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it } from 'vitest';
-import { flattenLandmarks, LETTERS, normalizeLandmarks, predict, topPrediction, type LetterModel } from './features';
+import { flattenLandmarks, LETTERS, normalizeLandmarks, predict, topPrediction, type Landmark, type LetterModel } from './features';
 import rawModel from './model.json';
 import { SIGNS } from './signs';
-import { HOLD_MS, isMatch, nextHold, thresholdFor } from '../game';
+import { evaluateD, evaluateT, evaluateX, JMotionTracker } from './specialSigns';
+import { HOLD_MS, isMatch, nextHold, pickRandomLetterIndex, thresholdFor } from '../game';
 import { formatDuration, readBestRun, saveIfBest } from '../progress';
 
 const model = rawModel as LetterModel;
@@ -90,5 +91,192 @@ describe('sign catalogue and device-local best run', () => {
     expect(readBestRun()?.ms).toBe(42_000);
     expect(formatDuration(0)).toBe('0:00');
     expect(formatDuration(65_000)).toBe('1:05');
+  });
+
+  it('picks a random letter different from current and prioritizes uncompleted letters', () => {
+    const allExceptD = LETTERS.filter((l) => l !== 'D');
+    // Only D is uncompleted; when current is A (0), it must pick D (3).
+    expect(pickRandomLetterIndex(0, allExceptD, () => 0.5)).toBe(3);
+    // When all 26 are completed, it still picks a letter other than current.
+    const next = pickRandomLetterIndex(3, LETTERS, () => 0);
+    expect(next).not.toBe(3);
+    expect(next).toBeGreaterThanOrEqual(0);
+    expect(next).toBeLessThan(26);
+  });
+});
+
+// ---- Synthetic 21-landmark hand helpers for D, J, T, X tests ----
+const ZERO_PROBS = new Float32Array(26);
+
+function mirrorHand(hand: Landmark[]): Landmark[] {
+  return hand.map((p) => ({ x: 1 - p.x, y: p.y, z: p.z }));
+}
+
+function translateHand(hand: Landmark[], dx: number, dy: number): Landmark[] {
+  return hand.map((p) => ({ x: p.x + dx, y: p.y + dy, z: p.z }));
+}
+
+/** Base upright palm with all four fingers curled into a fist (wrist at (0.5, 0.75), middle MCP at (0.5, 0.55) => scale = 0.2). */
+function makeBaseFist(): Landmark[] {
+  return [
+    { x: 0.5, y: 0.75, z: 0 }, // 0 wrist
+    // Thumb (1-4) tucked between index & middle (T default)
+    { x: 0.43, y: 0.7, z: -0.02 }, // 1 CMC
+    { x: 0.41, y: 0.62, z: -0.03 }, // 2 MCP
+    { x: 0.43, y: 0.56, z: -0.03 }, // 3 IP
+    { x: 0.46, y: 0.52, z: -0.03 }, // 4 TIP (between index 5/6 and middle 9/10)
+    // Index (5-8) curled
+    { x: 0.43, y: 0.56, z: 0 }, // 5 MCP
+    { x: 0.43, y: 0.52, z: -0.02 }, // 6 PIP
+    { x: 0.44, y: 0.56, z: -0.03 }, // 7 DIP
+    { x: 0.44, y: 0.6, z: -0.02 }, // 8 TIP
+    // Middle (9-12) curled
+    { x: 0.5, y: 0.55, z: 0 }, // 9 MCP
+    { x: 0.5, y: 0.51, z: -0.02 }, // 10 PIP
+    { x: 0.5, y: 0.56, z: -0.03 }, // 11 DIP
+    { x: 0.5, y: 0.61, z: -0.02 }, // 12 TIP
+    // Ring (13-16) curled
+    { x: 0.56, y: 0.56, z: 0 }, // 13 MCP
+    { x: 0.56, y: 0.52, z: -0.02 }, // 14 PIP
+    { x: 0.56, y: 0.57, z: -0.03 }, // 15 DIP
+    { x: 0.56, y: 0.62, z: -0.02 }, // 16 TIP
+    // Pinky (17-20) curled
+    { x: 0.62, y: 0.59, z: 0 }, // 17 MCP
+    { x: 0.62, y: 0.56, z: -0.02 }, // 18 PIP
+    { x: 0.61, y: 0.6, z: -0.03 }, // 19 DIP
+    { x: 0.6, y: 0.64, z: -0.02 }, // 20 TIP
+  ];
+}
+
+function makeSignD(): Landmark[] {
+  const h = makeBaseFist();
+  // Straight index pointing up
+  h[6] = { x: 0.43, y: 0.45, z: 0 };
+  h[7] = { x: 0.43, y: 0.36, z: 0 };
+  h[8] = { x: 0.43, y: 0.28, z: 0 };
+  // Thumb tip touching curled middle tip
+  h[4] = { x: 0.49, y: 0.59, z: -0.02 };
+  return h;
+}
+
+function makeSignX(): Landmark[] {
+  const h = makeBaseFist();
+  // Index raised at PIP and hooked forward/downward
+  h[6] = { x: 0.43, y: 0.45, z: -0.01 };
+  h[7] = { x: 0.45, y: 0.44, z: -0.06 };
+  h[8] = { x: 0.46, y: 0.5, z: -0.08 };
+  return h;
+}
+
+function makeSignI(): Landmark[] {
+  const h = makeBaseFist();
+  // Pinky straight up
+  h[18] = { x: 0.63, y: 0.49, z: 0 };
+  h[19] = { x: 0.64, y: 0.41, z: 0 };
+  h[20] = { x: 0.65, y: 0.33, z: 0 };
+  return h;
+}
+
+describe('dedicated D, J, T, X sign recognition', () => {
+  it('recognizes D (both hands) and rejects L and V with coaching hints', () => {
+    const d = makeSignD();
+    expect(evaluateD(d, ZERO_PROBS).prediction.confidence).toBeGreaterThanOrEqual(0.85);
+    expect(evaluateD(mirrorHand(d), ZERO_PROBS).prediction.confidence).toBeGreaterThanOrEqual(0.85);
+
+    // L: thumb sticking far out sideways
+    const l = makeSignD();
+    l[4] = { x: 0.22, y: 0.58, z: 0 };
+    const lRes = evaluateD(l, ZERO_PROBS);
+    expect(lRes.prediction.confidence).toBeLessThan(0.6);
+    expect(lRes.hint).toMatch(/thumb/i);
+
+    // V: middle finger also extended up
+    const v = makeSignD();
+    v[10] = { x: 0.51, y: 0.44, z: 0 };
+    v[11] = { x: 0.52, y: 0.35, z: 0 };
+    v[12] = { x: 0.53, y: 0.27, z: 0 };
+    const vRes = evaluateD(v, ZERO_PROBS);
+    expect(vRes.prediction.confidence).toBeLessThan(0.6);
+    expect(vRes.hint).toMatch(/curl/i);
+  });
+
+  it('recognizes T (both hands) and rejects A (thumb outside) and open hand', () => {
+    const t = makeBaseFist();
+    expect(evaluateT(t, ZERO_PROBS).prediction.confidence).toBeGreaterThanOrEqual(0.85);
+    expect(evaluateT(mirrorHand(t), ZERO_PROBS).prediction.confidence).toBeGreaterThanOrEqual(0.85);
+
+    // A: thumb upright outside the index finger
+    const a = makeBaseFist();
+    a[4] = { x: 0.34, y: 0.48, z: 0 };
+    const aRes = evaluateT(a, ZERO_PROBS);
+    expect(aRes.prediction.confidence).toBeLessThan(0.6);
+    expect(aRes.hint).toMatch(/thumb/i);
+
+    // D (index extended): not a closed fist
+    const dRes = evaluateT(makeSignD(), ZERO_PROBS);
+    expect(dRes.prediction.confidence).toBeLessThan(0.6);
+    expect(dRes.hint).toMatch(/fist/i);
+  });
+
+  it('recognizes X (both hands) and rejects straight D and flat fist', () => {
+    const x = makeSignX();
+    expect(evaluateX(x, ZERO_PROBS).prediction.confidence).toBeGreaterThanOrEqual(0.85);
+    expect(evaluateX(mirrorHand(x), ZERO_PROBS).prediction.confidence).toBeGreaterThanOrEqual(0.85);
+
+    // Straight D should not pass as X
+    const dRes = evaluateX(makeSignD(), ZERO_PROBS);
+    expect(dRes.prediction.confidence).toBeLessThan(0.6);
+    expect(dRes.hint).toMatch(/hook/i);
+
+    // Flat fist should not pass as X
+    const fistRes = evaluateX(makeBaseFist(), ZERO_PROBS);
+    expect(fistRes.prediction.confidence).toBeLessThan(0.6);
+  });
+
+  it('recognizes J via pinky downward-and-curve motion (both hands) and rejects static I or Y', () => {
+    const tracker = new JMotionTracker();
+    const baseI = makeSignI();
+
+    // Static I held in place should not complete J
+    let last = tracker.evaluate(baseI, ZERO_PROBS, 100, 0.75);
+    for (let t = 200; t <= 600; t += 100) {
+      last = tracker.evaluate(baseI, ZERO_PROBS, t, 0.75);
+    }
+    expect(last.instantAccept).toBeFalsy();
+    expect(last.hint).toMatch(/sweep down/i);
+
+    // Draw a J stroke: move downward then curve sideways + slightly up
+    const path: [number, number][] = [
+      [0, 0],
+      [0, 0.03],
+      [0, 0.06],
+      [0, 0.09],
+      [-0.03, 0.095],
+      [-0.06, 0.08],
+    ];
+    let accepted = false;
+    path.forEach(([dx, dy], idx) => {
+      const res = tracker.evaluate(translateHand(baseI, dx, dy), ZERO_PROBS, 1000 + idx * 80, 0.75);
+      if (res.instantAccept) accepted = true;
+    });
+    expect(accepted).toBe(true);
+
+    // Mirrored (left-hand) J stroke curving the opposite way
+    const leftTracker = new JMotionTracker();
+    const leftI = mirrorHand(baseI);
+    let leftAccepted = false;
+    path.forEach(([dx, dy], idx) => {
+      const res = leftTracker.evaluate(translateHand(leftI, -dx, dy), ZERO_PROBS, 2000 + idx * 80, 0.75);
+      if (res.instantAccept) leftAccepted = true;
+    });
+    expect(leftAccepted).toBe(true);
+
+    // Y handshape (thumb sticking out sideways) should be rejected
+    const y = makeSignI();
+    y[4] = { x: 0.22, y: 0.56, z: 0 };
+    const yTracker = new JMotionTracker();
+    const yRes = yTracker.evaluate(y, ZERO_PROBS, 100, 0.75);
+    expect(yRes.instantAccept).toBeFalsy();
+    expect(yRes.hint).toMatch(/thumb/i);
   });
 });

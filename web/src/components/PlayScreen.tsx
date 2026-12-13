@@ -4,11 +4,21 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom';
 import { LETTERS, type Prediction } from '../asl/features';
 import { SIGNS } from '../asl/signs';
+import { evaluateSpecialSign, JMotionTracker } from '../asl/specialSigns';
 import { useSignRecognizer, type RecognizerFrame } from '../asl/useSignRecognizer';
-import { initialRunState, isMatch, nextHold, thresholdFor, TOTAL_LETTERS, type RunState } from '../game';
+import {
+  initialRunState,
+  isMatch,
+  nextHold,
+  pickRandomLetterIndex,
+  thresholdFor,
+  TOTAL_LETTERS,
+  type RunState,
+} from '../game';
 import { formatDuration, saveIfBest } from '../progress';
 import { Button, IconButton } from './Button';
 import { SignDetail } from './GuideScreen';
+import { LetterTray } from './LetterTray';
 import { SignImage } from './SignImage';
 
 type Phase = 'signing' | 'correct' | 'done';
@@ -40,6 +50,7 @@ export function PlayScreen({ run, onRunChange, onExit, headerSlotId }: PlayScree
   const [phase, setPhase] = useState<Phase>('signing');
   const [hold, setHold] = useState(0);
   const [live, setLive] = useState<Prediction | null>(null);
+  const [coachHint, setCoachHint] = useState<string | null>(null);
   const [hintOpen, setHintOpen] = useState(false);
   const [pending, setPending] = useState<Pending>(null);
   const [finish, setFinish] = useState<Finish | null>(null);
@@ -49,6 +60,7 @@ export function PlayScreen({ run, onRunChange, onExit, headerSlotId }: PlayScree
   runRef.current = run;
   const elapsedRef = useRef(run.elapsedMs);
   const segmentStartRef = useRef<number | null>(null);
+  const jTrackerRef = useRef(new JMotionTracker());
   const state = useRef({ index: run.index, phase, threshold, hold: 0 });
   state.current.index = run.index;
   state.current.phase = phase;
@@ -66,18 +78,21 @@ export function PlayScreen({ run, onRunChange, onExit, headerSlotId }: PlayScree
   const goTo = useCallback(
     (next: number, overrideRun?: RunState) => {
       window.clearTimeout(advanceTimer.current);
+      jTrackerRef.current.reset();
       state.current.hold = 0;
       setHold(0);
+      setCoachHint(null);
       setHintOpen(false);
       const base = overrideRun ?? runRef.current;
       const ms = currentElapsed();
       elapsedRef.current = ms;
       if (segmentStartRef.current !== null) segmentStartRef.current = performance.now();
 
-      if (next >= TOTAL_LETTERS) {
-        // Only complete runs without skips count as a best time.
+      const allDone = base.jumped ? base.completed.length >= TOTAL_LETTERS : next >= TOTAL_LETTERS;
+      if (allDone) {
+        // Only uninterrupted A-to-Z runs without skips count as a best time.
         const result =
-          base.skipped.length === 0
+          !base.jumped && base.skipped.length === 0
             ? saveIfBest({ ms, hints: base.hinted.length, date: new Date().toISOString() })
             : { isBest: false, saved: true };
         setFinish({ ms, skipped: base.skipped, hints: base.hinted.length, ...result });
@@ -85,7 +100,8 @@ export function PlayScreen({ run, onRunChange, onExit, headerSlotId }: PlayScree
         onRunChange(initialRunState());
         return;
       }
-      const updated: RunState = { ...base, index: next, elapsedMs: ms };
+      const nextIndex = base.jumped ? ((next % TOTAL_LETTERS) + TOTAL_LETTERS) % TOTAL_LETTERS : next;
+      const updated: RunState = { ...base, index: nextIndex, elapsedMs: ms };
       runRef.current = updated;
       onRunChange(updated);
       setPhase('signing');
@@ -94,20 +110,63 @@ export function PlayScreen({ run, onRunChange, onExit, headerSlotId }: PlayScree
   );
 
   const onFrame = useCallback(
-    ({ prediction, dt }: RecognizerFrame) => {
+    ({ prediction, hand, probs, nowMs, dt }: RecognizerFrame) => {
       const st = state.current;
       if (st.phase !== 'signing') return;
-      const matching = isMatch(prediction, LETTERS[st.index], st.threshold);
-      st.hold = nextHold(st.hold, matching, dt);
-      setHold(st.hold);
-      setLive(prediction);
-      if (st.hold >= 1) {
+      const currentTarget = LETTERS[st.index];
+      if (!hand || !probs) {
+        jTrackerRef.current.reset();
+        st.hold = nextHold(st.hold, false, dt);
+        setHold(st.hold);
+        setLive(null);
+        setCoachHint(null);
+        return;
+      }
+
+      const special = evaluateSpecialSign(currentTarget, hand, probs, nowMs, st.threshold, jTrackerRef.current);
+      let matched = false;
+
+      if (special) {
+        setCoachHint(special.hint ?? null);
+        if (special.instantAccept) {
+          st.hold = 1;
+          setHold(1);
+          setLive(special.prediction);
+          matched = true;
+        } else if (typeof special.motionProgress === 'number') {
+          st.hold = special.motionProgress;
+          setHold(special.motionProgress);
+          setLive(special.prediction);
+        } else {
+          const matching = isMatch(special.prediction, currentTarget, st.threshold);
+          st.hold = nextHold(st.hold, matching, dt);
+          setHold(st.hold);
+          setLive(matching ? special.prediction : prediction);
+          matched = st.hold >= 1;
+        }
+      } else {
+        setCoachHint(null);
+        const matching = isMatch(prediction, currentTarget, st.threshold);
+        st.hold = nextHold(st.hold, matching, dt);
+        setHold(st.hold);
+        setLive(prediction);
+        matched = st.hold >= 1;
+      }
+
+      if (matched) {
         st.phase = 'correct';
         setPhase('correct');
-        advanceTimer.current = window.setTimeout(() => goTo(st.index + 1), SUCCESS_PAUSE_MS);
+        setCoachHint(null);
+        const cur = runRef.current;
+        const completed = cur.completed.includes(currentTarget) ? cur.completed : [...cur.completed, currentTarget];
+        const skipped = cur.skipped.filter((l) => l !== currentTarget);
+        const updated = { ...cur, completed, skipped };
+        runRef.current = updated;
+        onRunChange(updated);
+        advanceTimer.current = window.setTimeout(() => goTo(st.index + 1, updated), SUCCESS_PAUSE_MS);
       }
     },
-    [goTo],
+    [goTo, onRunChange],
   );
 
   const recognizer = useSignRecognizer({ mirror, overlay, onFrame });
@@ -146,6 +205,7 @@ export function PlayScreen({ run, onRunChange, onExit, headerSlotId }: PlayScree
   const restart = () => {
     setPending(null);
     window.clearTimeout(advanceTimer.current);
+    jTrackerRef.current.reset();
     const fresh = initialRunState();
     runRef.current = fresh;
     elapsedRef.current = 0;
@@ -154,6 +214,7 @@ export function PlayScreen({ run, onRunChange, onExit, headerSlotId }: PlayScree
     setFinish(null);
     setElapsed(0);
     setLive(null);
+    setCoachHint(null);
     setHold(0);
     setHintOpen(false);
     setPhase('signing');
@@ -163,11 +224,12 @@ export function PlayScreen({ run, onRunChange, onExit, headerSlotId }: PlayScree
   const exit = () => {
     setPending(null);
     window.clearTimeout(advanceTimer.current);
+    jTrackerRef.current.reset();
     onRunChange(initialRunState());
     onExit();
   };
 
-  const inProgress = phase !== 'done' && (run.index > 0 || hold > 0);
+  const inProgress = phase !== 'done' && (run.index > 0 || run.completed.length > 0 || run.jumped || hold > 0);
   const askRestart = () => (inProgress ? setPending('restart') : restart());
   const askExit = () => (inProgress ? setPending('exit') : exit());
 
@@ -184,9 +246,26 @@ export function PlayScreen({ run, onRunChange, onExit, headerSlotId }: PlayScree
   const skip = () => {
     if (phase !== 'signing') return;
     const cur = runRef.current;
-    const updated = { ...cur, skipped: [...cur.skipped, target] };
+    const skipped = cur.skipped.includes(target) ? cur.skipped : [...cur.skipped, target];
+    const updated = { ...cur, skipped };
     goTo(cur.index + 1, updated);
   };
+
+  const selectLetter = useCallback(
+    (index: number) => {
+      if (phase === 'done') return;
+      const cur = runRef.current;
+      if (index === cur.index && phase === 'signing') return;
+      goTo(index, { ...cur, jumped: true });
+    },
+    [goTo, phase],
+  );
+
+  const pickRandom = useCallback(() => {
+    const cur = runRef.current;
+    const nextIdx = pickRandomLetterIndex(cur.index, cur.completed);
+    selectLetter(nextIdx);
+  }, [selectLetter]);
 
   // Restart and Exit live in the Shell topbar so they are always reachable.
   const [slot, setSlot] = useState<HTMLElement | null>(null);
@@ -273,11 +352,23 @@ export function PlayScreen({ run, onRunChange, onExit, headerSlotId }: PlayScree
       <aside className="flex flex-col gap-3 rounded-[1.25rem] border border-line bg-panel p-4">
         <div className="flex items-center justify-between text-sm text-muted">
           <span>
-            Letter <span className="font-semibold text-ink">{run.index + 1}</span> of {TOTAL_LETTERS}
+            {run.jumped ? (
+              <>
+                Practised <span className="font-semibold text-ink">{run.completed.length}</span> of {TOTAL_LETTERS}
+              </>
+            ) : (
+              <>
+                Letter <span className="font-semibold text-ink">{run.index + 1}</span> of {TOTAL_LETTERS}
+              </>
+            )}
           </span>
           <span aria-label="Time">{formatDuration(elapsed)}</span>
         </div>
-        <ProgressBar value={run.index} max={TOTAL_LETTERS} label={`${run.index} of ${TOTAL_LETTERS} letters done`} />
+        <ProgressBar
+          value={run.jumped ? run.completed.length : run.index}
+          max={TOTAL_LETTERS}
+          label={`${run.jumped ? run.completed.length : run.index} of ${TOTAL_LETTERS} letters done`}
+        />
 
         <div className="flex items-center gap-4">
           <HoldRing progress={hold} done={phase === 'correct'}>
@@ -286,7 +377,7 @@ export function PlayScreen({ run, onRunChange, onExit, headerSlotId }: PlayScree
           <div className="flex min-w-0 flex-col gap-1">
             <p className="font-semibold text-ink">Sign the letter {target}</p>
             <p className="text-sm text-muted" aria-live="polite">
-              <LiveText status={recognizer.status} live={live} target={target} percent={percent} />
+              <LiveText status={recognizer.status} live={live} target={target} percent={percent} coachHint={coachHint} />
             </p>
           </div>
         </div>
@@ -303,18 +394,43 @@ export function PlayScreen({ run, onRunChange, onExit, headerSlotId }: PlayScree
         {hintOpen && <SignDetail sign={sign} />}
         {!hintOpen && sign.motion && (
           <p className="text-sm text-muted">
-            {target} is drawn in the air; the checker only looks at the starting handshape.
+            {target === 'J'
+              ? 'J is drawn in the air: hold your little finger up, then sweep down and curve sideways.'
+              : `${target} is drawn in the air; the checker only looks at the starting handshape.`}
           </p>
         )}
       </aside>
+
+      <LetterTray
+        currentIndex={run.index}
+        completed={run.completed}
+        skipped={run.skipped}
+        disabled={phase === 'correct'}
+        onSelect={selectLetter}
+        onRandom={pickRandom}
+      />
     </div>
   );
 }
 
-function LiveText({ status, live, target, percent }: { status: string; live: Prediction | null; target: string; percent: number }) {
+function LiveText({
+  status,
+  live,
+  target,
+  percent,
+  coachHint,
+}: {
+  status: string;
+  live: Prediction | null;
+  target: string;
+  percent: number;
+  coachHint: string | null;
+}) {
   if (status !== 'ready') return <>Waiting for the camera…</>;
   if (!live) return <>Show one hand to the camera.</>;
+  if (target === 'J' && coachHint) return <>{coachHint}</>;
   if (live.letter === target && percent > 0) return <>That's it, hold still… {percent}%</>;
+  if (coachHint) return <>{coachHint}</>;
   return (
     <>
       Looks like <span className="font-semibold text-ink">{live.letter}</span> ({Math.round(live.confidence * 100)}%)

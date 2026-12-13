@@ -160,9 +160,30 @@ describe('Learn ASL app user flows', () => {
     });
     expect(container.textContent).toContain('Sign the letter A');
 
-    // 7. Exit returns to Main Menu
+    // 7. Letter tray lets users jump directly to D, J, T, X or pick a random letter
+    const trayButtons = container.querySelectorAll('section[aria-label="Letter tray"] [role="group"] button');
+    expect(trayButtons.length).toBe(26);
+
+    for (const letter of ['D', 'J', 'T', 'X']) {
+      await act(async () => {
+        findButton(new RegExp(`^Practice letter ${letter}`)).click();
+      });
+      expect(container.textContent).toContain(`Sign the letter ${letter}`);
+      expect(findButton(new RegExp(`^Practice letter ${letter}`)).getAttribute('aria-current')).toBe('true');
+    }
+
+    await act(async () => {
+      findButton('Random letter').click();
+    });
+    expect(container.textContent).not.toContain('Sign the letter X');
+
+    // 8. Exit from an active jumped session asks for confirmation and returns to Main Menu
     await act(async () => {
       findButton('Exit to main menu').click();
+    });
+    expect(container.textContent).toContain('Leave this run?');
+    await act(async () => {
+      findButton('Confirm').click();
     });
     expect(window.location.pathname).toBe('/');
     expect(findButton('How to sign')).toBeTruthy();

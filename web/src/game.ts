@@ -23,15 +23,43 @@ export function nextHold(hold: number, matching: boolean, dt: number): number {
 export interface RunState {
   index: number;
   elapsedMs: number;
+  completed: string[];
   skipped: string[];
   hinted: string[];
+  /** True once the user jumps to a letter via the letter tray or random picker. */
+  jumped: boolean;
 }
 
 export const initialRunState = (): RunState => ({
   index: 0,
   elapsedMs: 0,
+  completed: [],
   skipped: [],
   hinted: [],
+  jumped: false,
 });
 
 export const TOTAL_LETTERS = LETTERS.length;
+
+/**
+ * Pick a random letter index different from `currentIndex`.
+ * Prefers letters not yet in `completed` when any remain.
+ */
+export function pickRandomLetterIndex(
+  currentIndex: number,
+  completed: readonly string[] = [],
+  rng: () => number = Math.random,
+): number {
+  const completedSet = new Set(completed);
+  const uncompleted: number[] = [];
+  const allOthers: number[] = [];
+  for (let i = 0; i < TOTAL_LETTERS; i++) {
+    if (i === currentIndex) continue;
+    allOthers.push(i);
+    if (!completedSet.has(LETTERS[i])) uncompleted.push(i);
+  }
+  const pool = uncompleted.length > 0 ? uncompleted : allOthers;
+  if (pool.length === 0) return currentIndex;
+  const choice = Math.floor(rng() * pool.length);
+  return pool[Math.min(choice, pool.length - 1)];
+}

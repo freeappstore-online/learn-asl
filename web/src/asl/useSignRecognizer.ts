@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { HandLandmarker, NormalizedLandmark } from '@mediapipe/tasks-vision';
-import { flattenLandmarks, normalizeLandmarks, predict, topPrediction, type LetterModel, type Prediction } from './features';
+import { flattenLandmarks, normalizeLandmarks, predict, topPrediction, type Landmark, type LetterModel, type Prediction } from './features';
 import type { CvMat, OpenCv } from './vision';
 import { pwa } from '../fas-capabilities/pwa';
 
@@ -9,6 +9,12 @@ export type RecognizerStatus = 'loading' | 'ready' | 'error';
 export interface RecognizerFrame {
   /** Smoothed best guess, or null when no hand is in view. */
   prediction: Prediction | null;
+  /** Raw 21 MediaPipe hand landmarks in frame coordinates, or null when no hand is in view. */
+  hand: readonly Landmark[] | null;
+  /** Smoothed 26-class softmax probabilities, or null when no hand is in view. */
+  probs: Float32Array | null;
+  /** Frame timestamp in milliseconds (performance.now()). */
+  nowMs: number;
   /** Milliseconds since the previous processed frame. */
   dt: number;
 }
@@ -129,7 +135,7 @@ export function useSignRecognizer({ mirror, overlay, onFrame }: Options) {
         octx.clearRect(0, 0, w, h);
         if (!hand) {
           smoothed = null;
-          opts.current.onFrame({ prediction: null, dt });
+          opts.current.onFrame({ prediction: null, hand: null, probs: null, nowMs: now, dt });
           return;
         }
         if (opts.current.overlay) drawHand(octx, hand, connections, w, h);
@@ -137,7 +143,7 @@ export function useSignRecognizer({ mirror, overlay, onFrame }: Options) {
         const probs = predict(model, normalizeLandmarks(flattenLandmarks(hand)));
         if (smoothed) for (let i = 0; i < probs.length; i++) smoothed[i] = smoothed[i] * 0.4 + probs[i] * 0.6;
         else smoothed = probs;
-        opts.current.onFrame({ prediction: topPrediction(model, smoothed), dt });
+        opts.current.onFrame({ prediction: topPrediction(model, smoothed), hand, probs: smoothed, nowMs: now, dt });
       };
       raf = requestAnimationFrame(tick);
     }
