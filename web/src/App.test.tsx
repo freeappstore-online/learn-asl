@@ -11,6 +11,7 @@ vi.mock('./asl/vision', () => ({
 }));
 
 import App from './App';
+import { recordCompletedRun } from './progress';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -67,28 +68,33 @@ function findButton(label: string | RegExp): HTMLButtonElement {
 }
 
 describe('Learn ASL app user flows', () => {
-  it('navigates Main Menu -> Guide (26 signs + J modal) -> Play (Hint, Skip, Settings return, Restart, Exit)', async () => {
+  it('navigates Main Menu -> 1-page Guide (alphabet tray + J) -> Play (Hint modal, Skip -> needs practice, Settings all-ages, Letter tray, Restart, Exit)', async () => {
     await act(async () => {
       root.render(<App />);
     });
 
-    // 1. Main menu has Play and How to sign buttons
+    // 1. Main menu has Play, How to sign, History, and viewport lock active
+    expect(document.documentElement.dataset.viewportLock).toBe('true');
     expect(findButton('Play')).toBeTruthy();
+    expect(findButton('History')).toBeTruthy();
     const howToSign = findButton('How to sign');
 
-    // 2. Open Guide and check all 26 letters + J modal
+    // 2. Open 1-page Guide with 26-letter alphabet tray and select J
     await act(async () => {
       howToSign.click();
     });
     expect(window.location.pathname).toBe('/guide');
-    expect(container.querySelectorAll('img[src^="/signs/"]').length).toBe(26);
+    expect(document.documentElement.dataset.viewportLock).toBe('true');
+    expect(container.querySelectorAll('section[aria-label="Alphabet tray"] button').length).toBe(26);
+    expect(container.querySelector('img[src="/signs/A.svg"]')).toBeTruthy();
 
     await act(async () => {
       findButton(/^Letter J:/).click();
     });
+    expect(container.querySelector('img[src="/signs/J.svg"]')).toBeTruthy();
     expect(container.textContent).toContain('draw a J in the air');
 
-    // 3. Navigate to Practice (/play)
+    // 3. Navigate to Practice (/play) via nav bar
     await act(async () => {
       const navPlay = Array.from(container.querySelectorAll('nav a, nav button')).find((el) =>
         el.textContent?.includes('Practice'),
@@ -106,11 +112,14 @@ describe('Learn ASL app user flows', () => {
       expect(findButton('Try again')).toBeTruthy();
     });
 
-    // 4. Toggle Hint and Skip twice (A -> B -> C)
+    // 4. Open Hint modal (shows A.svg inside dialog) and close it, then Skip twice (A -> B -> C)
     await act(async () => {
       findButton('Hint').click();
     });
-    expect(container.querySelector('img[src="/signs/A.svg"]')).toBeTruthy();
+    expect(container.querySelector('[role="dialog"] img[src="/signs/A.svg"]')).toBeTruthy();
+    await act(async () => {
+      findButton('Got it').click();
+    });
 
     await act(async () => {
       findButton('Skip').click();
@@ -122,12 +131,18 @@ describe('Learn ASL app user flows', () => {
     });
     expect(container.textContent).toContain('Sign the letter C');
 
-    // 5. Open Settings, verify preferences, change threshold, return to Play and confirm letter C preserved
+    // 5. Open Settings, verify all-ages preferences, change threshold & high contrast, return to Play
     await act(async () => {
       const settingsEl = container.querySelector('a[aria-label="Settings"], button[aria-label="Settings"]') as HTMLElement;
       settingsEl.click();
     });
     expect(window.location.pathname).toBe('/settings');
+    expect(document.documentElement.dataset.viewportLock).toBe('false');
+    expect(container.textContent).toContain('Learner profile');
+    expect(container.textContent).toContain('Font size');
+    expect(container.textContent).toContain('Hold pace');
+    expect(container.textContent).toContain('Celebration sounds');
+    expect(container.textContent).toContain('High contrast');
     expect(container.textContent).toContain('Mirror camera');
     expect(container.textContent).toContain('Confidence threshold');
     expect(container.textContent).toContain('Show landmark overlay');
@@ -138,7 +153,12 @@ describe('Learn ASL app user flows', () => {
     });
     expect(localStorage.getItem('fas:learn-asl.settings:difficulty')).toContain('easy');
 
-    // Return to Play via Settings return link
+    await act(async () => {
+      findButton('Kids & Beginners').click();
+    });
+    expect(document.documentElement.dataset.profile).toBe('kids');
+
+    // Return to Play via Settings return link and confirm letter C preserved
     await act(async () => {
       const back =
         (container.querySelector('a[href="/play"]') as HTMLElement | null) ??
@@ -150,7 +170,7 @@ describe('Learn ASL app user flows', () => {
       expect(container.textContent).toContain('Sign the letter C');
     });
 
-    // 6. Restart asks for confirmation and resets back to A
+    // 6. Restart asks for confirmation, increments retries, and resets back to A
     await act(async () => {
       findButton('Restart from A').click();
     });
@@ -159,6 +179,7 @@ describe('Learn ASL app user flows', () => {
       findButton('Confirm').click();
     });
     expect(container.textContent).toContain('Sign the letter A');
+    expect(container.textContent).toContain('Retries: 1');
 
     // 7. Letter tray lets users jump directly to D, J, T, X or pick a random letter
     const trayButtons = container.querySelectorAll('section[aria-label="Letter tray"] [role="group"] button');
@@ -177,7 +198,7 @@ describe('Learn ASL app user flows', () => {
     });
     expect(container.textContent).not.toContain('Sign the letter X');
 
-    // 8. Exit from an active jumped session asks for confirmation and returns to Main Menu
+    // 8. Exit returns to Main Menu and shows skipped letters (A, B) in Needs practice + Retries persisted
     await act(async () => {
       findButton('Exit to main menu').click();
     });
@@ -187,5 +208,70 @@ describe('Learn ASL app user flows', () => {
     });
     expect(window.location.pathname).toBe('/');
     expect(findButton('How to sign')).toBeTruthy();
+    expect(findButton('Practice tricky letter A')).toBeTruthy();
+    expect(findButton('Practice tricky letter B')).toBeTruthy();
+  });
+
+  it('prevents progress overflow at higher font sizes by routing to the dedicated Progress page with runs, scores, and history', async () => {
+    recordCompletedRun({
+      date: '2026-12-14T00:00:00.000Z',
+      mode: 'alphabet',
+      score: 2450,
+      lettersCompleted: 26,
+      skipped: ['T'],
+      hints: 2,
+      retries: 1,
+      ms: 64_000,
+      bestStreak: 11,
+    });
+
+    await act(async () => {
+      root.render(<App />);
+    });
+
+    // At default font size, inline progress card and History modal work and link to /progress
+    expect(container.querySelector('section[aria-label="Your progress"]')).toBeTruthy();
+    await act(async () => {
+      findButton('History (1)').click();
+    });
+    expect(container.querySelector('[role="dialog"]')).toBeTruthy();
+    expect(container.textContent).toContain('2450 pts');
+    await act(async () => {
+      findButton('Open full progress page').click();
+    });
+    expect(window.location.pathname).toBe('/progress');
+    expect(document.documentElement.dataset.viewportLock).toBe('false');
+    expect(container.textContent).toContain('Previous runs (1)');
+    expect(container.textContent).toContain('2450 pts');
+    expect(container.textContent).toContain('Skipped: T');
+
+    // Switch to Extra large font size in Settings, then return to Main Menu
+    await act(async () => {
+      const settingsEl = container.querySelector('a[aria-label="Settings"], button[aria-label="Settings"]') as HTMLElement;
+      settingsEl.click();
+    });
+    await act(async () => {
+      findButton('Extra large').click();
+    });
+    await act(async () => {
+      const navMenu = Array.from(container.querySelectorAll('nav a, nav button')).find((el) =>
+        el.textContent?.includes('Menu'),
+      ) as HTMLElement;
+      navMenu.click();
+    });
+
+    // Main Menu switches from inline progress card to the compact Progress & history page link to avoid overflow
+    expect(window.location.pathname).toBe('/');
+    expect(container.querySelector('section[aria-label="Your progress"]')).toBeNull();
+    const progressBtn = findButton('Progress & history');
+    expect(progressBtn.textContent).toContain('High score 2450');
+
+    // Clicking opens the dedicated /progress page
+    await act(async () => {
+      progressBtn.click();
+    });
+    expect(window.location.pathname).toBe('/progress');
+    expect(container.textContent).toContain('Score & stats');
+    expect(container.textContent).toContain('Previous runs (1)');
   });
 });

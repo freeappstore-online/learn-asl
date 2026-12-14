@@ -4,8 +4,20 @@ import { flattenLandmarks, LETTERS, normalizeLandmarks, predict, topPrediction, 
 import rawModel from './model.json';
 import { SIGNS } from './signs';
 import { evaluateD, evaluateT, evaluateX, JMotionTracker } from './specialSigns';
-import { HOLD_MS, isMatch, nextHold, pickRandomLetterIndex, thresholdFor } from '../game';
-import { formatDuration, readBestRun, saveIfBest } from '../progress';
+import { HOLD_MS, holdMsFor, isMatch, nextHold, pickRandomLetterIndex, scoreForLetter, thresholdFor } from '../game';
+import {
+  formatDuration,
+  getMasteredLetters,
+  getNeedsPracticeLetters,
+  readBestRun,
+  readGameStats,
+  readLetterStats,
+  readRunHistory,
+  recordCompletedRun,
+  recordLetterOutcome,
+  recordRetry,
+  saveIfBest,
+} from '../progress';
 
 const model = rawModel as LetterModel;
 
@@ -102,6 +114,50 @@ describe('sign catalogue and device-local best run', () => {
     expect(next).not.toBe(3);
     expect(next).toBeGreaterThanOrEqual(0);
     expect(next).toBeLessThan(26);
+  });
+
+  it('calculates game scores, hold paces, and persists scores, retries, history, and needs-practice letters', () => {
+    expect(holdMsFor('fast')).toBe(600);
+    expect(holdMsFor('normal', 'kids')).toBe(750);
+    expect(holdMsFor('relaxed')).toBe(1400);
+
+    expect(scoreForLetter({ streak: 0, hinted: false, difficulty: 'normal' })).toBe(100);
+    expect(scoreForLetter({ streak: 3, hinted: false, difficulty: 'normal' })).toBe(145);
+    expect(scoreForLetter({ streak: 0, hinted: true, difficulty: 'easy' })).toBe(55);
+
+    // Retries and completed runs persist in localStorage
+    expect(readGameStats().totalRetries).toBe(0);
+    recordRetry();
+    expect(readGameStats().totalRetries).toBe(1);
+
+    const saved = recordCompletedRun({
+      date: '2026-12-14T00:00:00.000Z',
+      mode: 'alphabet',
+      score: 2650,
+      lettersCompleted: 26,
+      skipped: [],
+      hints: 1,
+      retries: 1,
+      ms: 58_000,
+      bestStreak: 14,
+    });
+    expect(saved.isHighScore).toBe(true);
+    expect(readGameStats().highScore).toBe(2650);
+    expect(readGameStats().totalRetries).toBe(2);
+    expect(readGameStats().bestStreak).toBe(14);
+    expect(readRunHistory().length).toBe(1);
+    expect(readRunHistory()[0].score).toBe(2650);
+
+    // Skipping or hinting flags a letter as needing practice; 2 clean streaks graduate it
+    recordLetterOutcome('T', { outcome: 'skip', hinted: false, durationMs: 4000 });
+    expect(getNeedsPracticeLetters(readLetterStats())).toContain('T');
+
+    recordLetterOutcome('T', { outcome: 'success', hinted: false, durationMs: 3000 });
+    expect(getNeedsPracticeLetters(readLetterStats())).toContain('T'); // needs 2 clean in a row
+
+    recordLetterOutcome('T', { outcome: 'success', hinted: false, durationMs: 2500 });
+    expect(getNeedsPracticeLetters(readLetterStats())).not.toContain('T');
+    expect(getMasteredLetters(readLetterStats())).toContain('T');
   });
 });
 
