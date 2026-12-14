@@ -136,7 +136,7 @@ function AppPreferencesSync({ path }: { path: string }) {
 
   useEffect(() => {
     const root = document.documentElement;
-    const lock = path !== '/settings' && path !== '/progress';
+    const lock = path !== '/settings';
     root.dataset.viewportLock = lock ? 'true' : 'false';
     return () => {
       delete root.dataset.viewportLock;
@@ -205,13 +205,7 @@ export default function App() {
       }
       about={ABOUT}
     >
-      <div
-        className={
-          path === '/progress'
-            ? 'flex w-full flex-1 flex-col'
-            : 'flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden'
-        }
-      >
+      <div className="flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden">
         {path === '/play' ? (
           <Suspense
             fallback={

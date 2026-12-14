@@ -240,10 +240,11 @@ describe('Learn ASL app user flows', () => {
       findButton('Open full progress page').click();
     });
     expect(window.location.pathname).toBe('/progress');
-    expect(document.documentElement.dataset.viewportLock).toBe('false');
+    expect(document.documentElement.dataset.viewportLock).toBe('true');
     expect(container.textContent).toContain('Previous runs (1)');
     expect(container.textContent).toContain('2450 pts');
     expect(container.textContent).toContain('Skipped: T');
+    expect(container.querySelector('[role="tablist"][aria-label="Progress sections"]')).toBeTruthy();
 
     // Switch to Extra large font size in Settings, then return to Main Menu
     await act(async () => {
